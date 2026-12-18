@@ -16,12 +16,10 @@
     "noEmit": true,
     "strict": true,
     "skipLibCheck": true,
-    "ignoreDeprecations": "6.0",
     "types": [
       "node",
       "bun-types"
     ],
-    "baseUrl": ".",
     "paths": {
       "~/*": [
         "./*"
