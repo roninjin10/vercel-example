@@ -1,9 +1,11 @@
 .page {
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
   min-height: 100vh;
   padding: 32px;
   background: #f6f7f9;
   color: #1e242c;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: system-ui, sans-serif;
 }
 
 .header {
@@ -89,7 +91,7 @@
   gap: 8px;
   max-height: 620px;
   overflow: auto;
-  padding: 0 12px 16px;
+  padding: 6px 12px 16px;
 }
 
 .runButton,
@@ -104,6 +106,18 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.page button:focus-visible {
+  outline: 3px solid #176b87;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .runButton,
+  .runButtonActive {
+    transition: border-color 150ms, background-color 150ms;
+  }
 }
 
 .runButton:hover,
@@ -220,7 +234,7 @@
   overflow-wrap: anywhere;
 }
 
-.nodeRow span {
+.nodeRow span:not(.statusDot) {
   margin-top: 3px;
   color: #687384;
   font-size: 0.82rem;
@@ -447,6 +461,7 @@
 .dot_failed,
 .dot_cancelled,
 .dot_idle {
+  background: currentColor;
   border: 0;
 }
 
@@ -478,6 +493,16 @@
 
   .summaryStats {
     grid-template-columns: 1fr;
+  }
+
+  .nodeChildren {
+    margin-left: 4px;
+    padding-left: 8px;
+  }
+
+  .runButtonFooter,
+  .panelHeader {
+    flex-wrap: wrap;
   }
 
   .eventList li {
