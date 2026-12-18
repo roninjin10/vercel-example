@@ -11,6 +11,6 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@vercel/sandbox": "^2.3.0"
+    "@vercel/sandbox": "^5.4.0"
   }
 }
