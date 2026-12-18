@@ -115,7 +115,7 @@ export function ForEachFeature({
         needs={mergeNeeds}
         deps={mergeDeps}
       >
-        {(deps) => {
+        {(deps: Record<string, z.output<typeof forEachFeatureResultSchema>>) => {
           const results = workItems.map((_, index) => deps[`item${index}`]);
           const totalGroups = new Set(workItems.map((item) => item.groupName)).size;
           return [

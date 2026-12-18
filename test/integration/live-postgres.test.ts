@@ -56,11 +56,16 @@ describe.skipIf(!databaseUrl)("live postgres stack", () => {
     );
   });
 
-  it("lets exactly one concurrent claim win for a chat window", async () => {
+  it("lets exactly one concurrent claim win for a chat window", async ({ onTestFinished }) => {
     const chat = await pool.query<{ id: string }>(
       `INSERT INTO chat (telegram_chat_id, title) VALUES (990001, 'claim race chat') RETURNING id`,
     );
     const chatId = Number(chat.rows[0].id);
+    // The queue drainer claims across chats. Do not leave this pending run
+    // for the next concurrency test.
+    onTestFinished(async () => {
+      await pool.query("DELETE FROM run WHERE chat_id = $1", [chatId]);
+    });
     const claimer = new PostgresRunClaimer(pool);
     const args: ClaimRunArgs = {
       chatId,
