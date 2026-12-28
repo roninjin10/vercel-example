@@ -186,3 +186,15 @@ schedules in `vercel.json` (e.g. hourly), and `/api/trigger` provides an
 on-demand summary for any chat window regardless of plan. Vercel adds
 `Authorization: Bearer <CRON_SECRET>` when `CRON_SECRET` is configured on the
 project, matching the routes' bearer-token check.
+
+## Tested behavior
+
+The runs dashboard selects the current run when it is available. Otherwise it selects the newest run. The [dashboard tests](test/unit/runs-dashboard.test.ts) also render the empty, disconnected and error states using gateway fixtures.
+
+Run the linked tests from the repository root after installing dependencies.
+
+```sh
+./node_modules/.bin/vitest run --maxWorkers=1 test/unit/pipeline-db.test.ts test/unit/container-selection.test.ts test/unit/trigger-summary.test.ts test/unit/runs-dashboard.test.ts
+```
+
+If you change a linked test, update this page in the same change. [How Smithers checks the links](https://github.com/smithersai/action/blob/2c1ef951d3fdb397325333f7c3a26429e5a315af/docs/impact.md)
