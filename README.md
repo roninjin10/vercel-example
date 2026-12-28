@@ -189,7 +189,7 @@ project, matching the routes' bearer-token check.
 
 ## Tested behavior
 
-The runs dashboard selects the current run when it is available. Otherwise it selects the newest run. The [dashboard tests](test/unit/runs-dashboard.test.ts) also render the empty, disconnected and error states using gateway fixtures.
+The runs dashboard selects the current run when it is available. Otherwise it selects the newest run. The run picker marks the selected run, and both runs and nodes show their status in text. Each approval locks while its decision is pending. If a recorded decision cannot refresh the list, reload the page to see the latest approvals. The [dashboard tests](test/unit/runs-dashboard.test.ts) cover these states, concurrent decisions and empty or disconnected gateways.
 
 Run the linked tests from the repository root after installing dependencies.
 

@@ -14,9 +14,8 @@ import {
 import {
   GatewayRunsDashboard,
   GatewayRunsLoadingState,
-  approvalKey,
+  createApprovalHandler,
   selectDefaultRunId,
-  submitApprovalDecision,
 } from "./GatewayRunsDashboard";
 
 const runsRequest = { filter: { limit: 50 } };
@@ -56,7 +55,8 @@ function GatewayRunsProvider() {
 
 function GatewayRunsLive() {
   const [selectedRunId, setSelectedRunId] = useState();
-  const [pendingApprovalKey, setPendingApprovalKey] = useState();
+  const [approvalStates, setApprovalStates] = useState(() => new Map());
+  const [decideApproval] = useState(() => createApprovalHandler(setApprovalStates));
   const runs = useGatewayRuns(runsRequest);
   const runRows = runs.data ?? [];
   const activeRunId = selectDefaultRunId(selectedRunId, runRows);
@@ -80,17 +80,6 @@ function GatewayRunsLive() {
     }
   }, [runRows, selectedRunId]);
 
-  async function decideApproval(approval, approved) {
-    const key = approvalKey(approval);
-    setPendingApprovalKey(key);
-    try {
-      await submitApprovalDecision(actions, approval, approved);
-      await approvals.refetch();
-    } finally {
-      setPendingApprovalKey(undefined);
-    }
-  }
-
   return (
     <GatewayRunsDashboard
       model={{
@@ -110,9 +99,10 @@ function GatewayRunsLive() {
         eventsStreaming: stream.streaming,
         eventsError: stream.error?.message,
         lastHeartbeatSeq: stream.lastHeartbeat?.seq,
-        pendingApprovalKey,
+        approvalStates,
+        approvalsError: approvals.error?.message,
       }}
-      onApprovalDecision={(approval, approved) => void decideApproval(approval, approved)}
+      onApprovalDecision={(approval, approved) => void decideApproval(actions, approvals.refetch, approval, approved)}
       onSelectRun={setSelectedRunId}
     />
   );

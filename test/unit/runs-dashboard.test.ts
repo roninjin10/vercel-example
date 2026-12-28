@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   GatewayRunsDashboard,
+  type ApprovalState,
+  approvalKey,
+  createApprovalHandler,
   GatewayRunsLoadingState,
   type GatewayRunsDashboardModel,
   selectDefaultRunId,
@@ -210,7 +213,7 @@ describe("GatewayRunsDashboard", () => {
   it("disables pending approval actions", () => {
     const pending = {
       ...dashboardModel,
-      pendingApprovalKey: "run-1:design-approval:2",
+      approvalStates: new Map<string, ApprovalState>([["run-1:design-approval:2", "pending"]]),
     };
     const tree = React.createElement(GatewayRunsDashboard, {
       model: pending,
@@ -222,6 +225,84 @@ describe("GatewayRunsDashboard", () => {
     );
 
     expect(approvalButtons.every((button) => button.disabled === true)).toBe(true);
+  });
+
+  it("exposes run and node status and marks only the selected run", () => {
+    let activeRunId = dashboardModel.activeRunId;
+    const dashboard = () => React.createElement(GatewayRunsDashboard, {
+      model: {
+        ...dashboardModel,
+        activeRunId,
+        nodeRoot: {
+          id: "compile", status: "failed",
+          children: [{ id: "gate", status: "waiting" }, { id: "build", status: "finished" }],
+        },
+      },
+      onApprovalDecision: () => {},
+      onSelectRun: (id) => { activeRunId = id; },
+    });
+    const buttons = collectButtons(dashboard());
+    const active = () => collectButtons(dashboard()).filter((button) => button.pressed);
+    expect(active()).toHaveLength(1);
+    expect(active()[0].childrenAsText).toContain("running");
+    clickButton(buttons.find((button) => button.childrenAsText.includes("run-2")));
+    expect(active()).toHaveLength(1);
+    expect(active()[0].childrenAsText).toContain("finished");
+    const html = renderToStaticMarkup(dashboard());
+    for (const status of ["failed", "waiting", "finished"]) {
+      expect(html).toContain(`${status} · node`);
+    }
+  });
+
+  it("guards each pending decision independently through submission and refresh", async () => {
+    const first = dashboardModel.approvals[0];
+    const second = { ...first, nodeId: "other" };
+    const a = deferred();
+    const b = deferred();
+    const refresh = deferred();
+    const actions = { submitApproval: vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise) };
+    const refetch = vi.fn().mockReturnValueOnce(refresh.promise).mockResolvedValue(undefined);
+    let states: ReadonlyMap<string, ApprovalState> = new Map();
+    const decide = createApprovalHandler((next) => { states = next; });
+    const one = decide(actions, refetch, first, true);
+    const two = decide(actions, refetch, second, false);
+    await decide(actions, refetch, first, false);
+    expect(actions.submitApproval).toHaveBeenCalledTimes(2);
+    expect(states.size).toBe(2);
+    b.resolve();
+    await vi.waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+    expect(states.get(approvalKey(second))).toBe("pending");
+    refresh.resolve();
+    await two;
+    expect(states.size).toBe(1);
+    expect(states.get(approvalKey(first))).toBe("pending");
+    a.resolve();
+    await one;
+    expect(states.size).toBe(0);
+  });
+
+  it("allows a failed submission to retry and prevents a second vote after a failed refresh", async () => {
+    const row = dashboardModel.approvals[0];
+    const actions = { submitApproval: vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue({}) };
+    const refetch = vi.fn().mockRejectedValue(Error("offline"));
+    let approvalStates: ReadonlyMap<string, ApprovalState> = new Map();
+    const decide = createApprovalHandler((next) => { approvalStates = next; });
+    const dashboard = () => React.createElement(GatewayRunsDashboard, {
+      model: { ...dashboardModel, approvalStates },
+      onApprovalDecision: () => {},
+      onSelectRun: () => {},
+    });
+    await decide(actions, refetch, row, true);
+    expect(refetch).not.toHaveBeenCalled();
+    expect(renderToStaticMarkup(dashboard())).toContain("Could not submit the decision");
+    expect(collectButtons(dashboard()).filter((button) => button.disabled)).toHaveLength(0);
+    await decide(actions, refetch, row, true);
+    const html = renderToStaticMarkup(dashboard());
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Decision recorded");
+    expect(collectButtons(dashboard()).filter((button) => button.disabled)).toHaveLength(2);
+    await decide(actions, refetch, row, false);
+    expect(actions.submitApproval).toHaveBeenCalledTimes(2);
   });
 
   it("renders the mounted loading shell and the app-router page", async () => {
@@ -272,6 +353,12 @@ describe("GatewayRunsDashboard", () => {
   });
 });
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 function circularPayload() {
   const value: { self?: unknown } = {};
   value.self = value;
@@ -281,6 +368,7 @@ function circularPayload() {
 type ButtonProps = {
   childrenAsText: string;
   disabled?: boolean;
+  pressed?: boolean;
   onClick?: () => void;
 };
 
@@ -303,10 +391,11 @@ function collectButtons(node: unknown): ButtonProps[] {
       return;
     }
     if (value.type === "button") {
-      const props = value.props as { children?: unknown; disabled?: boolean; onClick?: () => void };
+      const props = value.props as { children?: unknown; disabled?: boolean; "aria-pressed"?: boolean; onClick?: () => void };
       buttons.push({
         childrenAsText: textContent(props.children),
         disabled: props.disabled,
+        pressed: props["aria-pressed"],
         onClick: props.onClick,
       });
     }

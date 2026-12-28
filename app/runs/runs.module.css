@@ -263,7 +263,7 @@
   font-size: 0.98rem;
 }
 
-.approvalItem p {
+.approvalItem p:not(.inlineError) {
   margin-top: 5px;
   color: #4c5867;
   font-size: 0.9rem;

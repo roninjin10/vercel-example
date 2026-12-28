@@ -56,8 +56,11 @@ export type GatewayRunsDashboardModel = {
   eventsStreaming: boolean;
   eventsError?: string;
   lastHeartbeatSeq?: number;
-  pendingApprovalKey?: string;
+  approvalStates?: ReadonlyMap<string, ApprovalState>;
+  approvalsError?: string;
 };
+
+export type ApprovalState = "pending" | "submitFailed" | "refreshFailed";
 
 type ApprovalDecision = {
   runId: string;
@@ -107,6 +110,32 @@ export async function submitApprovalDecision(
   });
 }
 
+export function createApprovalHandler(report: (states: ReadonlyMap<string, ApprovalState>) => void) {
+  // Lock synchronously, even if a second click arrives before React renders.
+  const states = new Map<string, ApprovalState>();
+  return async (actions: ApprovalActions, refetch: () => Promise<void>, approval: ApprovalDecision, approved: boolean) => {
+    const key = approvalKey(approval);
+    if (states.has(key) && states.get(key) !== "submitFailed") return;
+    states.set(key, "pending");
+    report(new Map(states));
+    try {
+      await submitApprovalDecision(actions, approval, approved);
+    } catch {
+      states.set(key, "submitFailed");
+      report(new Map(states));
+      return;
+    }
+
+    try {
+      await refetch();
+      states.delete(key);
+    } catch {
+      states.set(key, "refreshFailed");
+    }
+    report(new Map(states));
+  };
+}
+
 export function GatewayRunsDashboard({
   model,
   onSelectRun,
@@ -146,6 +175,7 @@ export function GatewayRunsDashboard({
               model.runs.map((item) => (
                 <button
                   className={item.runId === model.activeRunId ? styles.runButtonActive : styles.runButton}
+                  aria-pressed={item.runId === model.activeRunId}
                   key={item.runId}
                   onClick={() => onSelectRun(item.runId)}
                   type="button"
@@ -154,7 +184,7 @@ export function GatewayRunsDashboard({
                   <span className={styles.runButtonMeta}>{item.runId}</span>
                   <span className={styles.runButtonFooter}>
                     <StatusDot status={item.status} />
-                    {formatTimestamp(item.createdAtMs)}
+                    {item.status ?? "Unknown"} · {formatTimestamp(item.createdAtMs)}
                   </span>
                 </button>
               ))
@@ -176,11 +206,13 @@ export function GatewayRunsDashboard({
               {model.nodeRoot ? <NodeTree node={model.nodeRoot} /> : <EmptyPanel title="No node tree" detail="Select a run with devtools data." />}
             </Panel>
             <Panel title="Approvals" meta={model.approvalsLoading ? "Loading" : `${model.approvals.length} pending`}>
+              {model.approvalsError ? <InlineError message={model.approvalsError} /> : null}
               {model.approvals.length ? (
                 <div className={styles.approvalList}>
                   {model.approvals.map((approval) => {
                     const key = approvalKey(approval);
-                    const pending = model.pendingApprovalKey === key;
+                    const state = model.approvalStates?.get(key);
+                    const locked = state === "pending" || state === "refreshFailed";
                     return (
                       <article className={styles.approvalItem} key={key}>
                         <div>
@@ -191,10 +223,18 @@ export function GatewayRunsDashboard({
                           <span>{approval.nodeId}</span>
                           <span>Iteration {approval.iteration ?? 0}</span>
                         </div>
+                        {state === "submitFailed" ? (
+                          <p role="alert" className={styles.inlineError}>Could not submit the decision. Try again.</p>
+                        ) : null}
+                        {state === "refreshFailed" ? (
+                          <p role="alert" className={styles.inlineError}>
+                            Decision recorded. Reload the page to refresh the approvals list.
+                          </p>
+                        ) : null}
                         <div className={styles.approvalActions}>
                           <button
                             className={styles.approveButton}
-                            disabled={pending}
+                            disabled={locked}
                             onClick={() => onApprovalDecision(approval, true)}
                             type="button"
                           >
@@ -202,7 +242,7 @@ export function GatewayRunsDashboard({
                           </button>
                           <button
                             className={styles.denyButton}
-                            disabled={pending}
+                            disabled={locked}
                             onClick={() => onApprovalDecision(approval, false)}
                             type="button"
                           >
@@ -307,7 +347,7 @@ function NodeTreeItem({ node }: { node: GatewayNode }) {
         <div>
           <strong>{node.name || node.id}</strong>
           <span>
-            {node.kind ?? "node"}
+            {node.status ?? "Unknown"} · {node.kind ?? "node"}
             {node.iteration !== undefined ? ` · iteration ${node.iteration}` : ""}
           </span>
         </div>
