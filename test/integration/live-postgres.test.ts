@@ -5,7 +5,8 @@ import { migrate } from "@/src/db/migrate";
 import { PostgresRunClaimer } from "@/src/db/run-store";
 import { ingestUpdate } from "@/src/ingest";
 import { buildQueueDrainer } from "@/src/queue-drainer";
-import { triggerSummary, type ClaimRunArgs } from "@/src/pipeline";
+import type { Queryable } from "@/src/db/types";
+import { executeRun, triggerSummary, type ClaimRunArgs } from "@/src/pipeline";
 import { FixtureSummarizerPort, type SummarizerPort } from "@/src/summary";
 import { createTriggerPost } from "@/src/routes/trigger";
 import { noopQueueKick } from "@/src/routes/queue-kick";
@@ -217,6 +218,100 @@ describe.skipIf(!databaseUrl)("live postgres stack", () => {
       [first.runId],
     );
     expect(run.rows[0]).toMatchObject({ status: "posted", input_message_count: 3 });
+  });
+
+  it("assigns overlapping transcripts once and preserves their ordered inputs on retry", async () => {
+    const chat = await pool.query<{ id: string }>("INSERT INTO chat (telegram_chat_id) VALUES (990010) RETURNING id");
+    const chatId = Number(chat.rows[0].id);
+    const minute = (n: number) => new Date(Date.UTC(2026, 6, 2, 8, n));
+    const claim = (start: number, end: number) => new PostgresRunClaimer(pool).claimRun({
+      chatId, windowStart: minute(start), windowEnd: minute(end), trigger: "manual",
+    });
+    const [a, b] = await Promise.all([claim(0, 30), claim(10, 40)]);
+    const add = (id: number, at: number, text: string, bot = false) => pool.query(
+      "INSERT INTO message (chat_id, telegram_message_id, sent_at, text, is_bot) VALUES ($1, $2, $3, $4, $5)",
+      [chatId, id, minute(at), text, bot],
+    );
+    await add(1, 15, "shared first");
+    await add(2, 15, "shared second");
+    await add(3, 0, "left");
+    await add(4, 30, "right");
+    await add(5, 15, "bot", true);
+    await add(6, 40, "outside");
+
+    const transcripts = new Map<number, (string | null)[]>();
+    const capture = (runId: number): SummarizerPort => ({
+      async summarize(input) {
+        transcripts.set(runId, input.messages.map((m) => m.text));
+        return fixtureSummarizer.summarize(input);
+      },
+    });
+    const telegram = { sendMessage: async () => ({ messageId: 123 }) };
+    await Promise.all([a, b].map(({ runId }) =>
+      executeRun({ pool, telegram, summarizer: capture(runId) }, runId),
+    ));
+    const expected = await pool.query<{ assigned_run_id: string | null; text: string | null }>(
+      "SELECT assigned_run_id, text FROM message WHERE chat_id = $1 ORDER BY sent_at, id",
+      [chatId],
+    );
+    for (const { runId } of [a, b]) {
+      const owned = expected.rows.filter((row) => Number(row.assigned_run_id) === runId);
+      expect(transcripts.get(runId)).toEqual(owned.map((row) => row.text));
+    }
+    expect([...transcripts.values()].flat().sort()).toEqual(["left", "right", "shared first", "shared second"]);
+
+    const retry = await claim(45, 60);
+    await add(7, 50, "first attempt");
+    await expect(executeRun({
+      pool, telegram, summarizer: { async summarize() { throw new Error("interrupted"); } },
+    }, retry.runId)).rejects.toThrow("interrupted");
+    await add(8, 46, "late");
+    await executeRun({ pool, telegram, summarizer: capture(retry.runId) }, retry.runId);
+    expect(transcripts.get(retry.runId)).toEqual(["late", "first attempt"]);
+  });
+
+  it("does not claim a late insert that was absent from the transcript or frozen chunk", async () => {
+    const chat = await pool.query<{ id: string }>("INSERT INTO chat (telegram_chat_id) VALUES (990011) RETURNING id");
+    const chatId = Number(chat.rows[0].id);
+    const { runId } = await new PostgresRunClaimer(pool).claimRun({
+      chatId,
+      windowStart: new Date("2026-07-02T00:00:00Z"),
+      windowEnd: new Date("2026-07-02T01:00:00Z"),
+      trigger: "manual",
+    });
+    const add = (id: number) => pool.query(
+      "INSERT INTO message (chat_id, telegram_message_id, text, sent_at) VALUES ($1, $2, $3, '2026-07-02T00:01:00Z')",
+      [chatId, id, "item " + id],
+    );
+    await add(1);
+    const insertingPool: Queryable = {
+      async query<T>(sql: string, params?: readonly unknown[]) {
+        const result = await pool.query<T>(sql, params);
+        if (sql.includes("FROM message")) await add(2);
+        return result;
+      },
+    };
+    await expect(executeRun({
+      pool: insertingPool,
+      telegram: { async sendMessage() { throw new Error("delivery interrupted"); } },
+      summarizer: fixtureSummarizer,
+    }, runId)).rejects.toThrow("delivery interrupted");
+    await pool.query("UPDATE run_chunk SET reserved_at = now() - interval '11 minutes' WHERE run_id = $1", [runId]);
+    await executeRun({
+      pool, telegram: { sendMessage: async () => ({ messageId: 124 }) }, summarizer: fixtureSummarizer,
+    }, runId);
+    const result = await pool.query(
+      "SELECT telegram_message_id::int AS id FROM message WHERE assigned_run_id = $1 ORDER BY id",
+      [runId],
+    );
+    expect(result.rows).toEqual([{ id: 1 }]);
+    const run = await pool.query<{ input_message_count: number; summary_text: string }>(
+      "SELECT input_message_count, summary_text FROM run WHERE id = $1",
+      [runId],
+    );
+    expect(run.rows[0].input_message_count).toBe(1);
+    expect(run.rows[0].summary_text).toContain("item 1");
+    expect(run.rows[0].summary_text).not.toContain("item 2");
   });
 
   it("rejects over-limit authenticated manual triggers before route work", async () => {

@@ -61,27 +61,31 @@ export async function executeRun(container: ExecutorContainer, runId: number): P
 
   await container.pool.query(`UPDATE run SET status = 'running' WHERE id = $1 AND status <> 'posted'`, [runId]);
 
-  // Retry the same run with its previously assigned messages, but never steal messages
-  // from another run when recovery windows overlap.
+  // Both reads share one statement snapshot. RETURNING is the only source for
+  // newly claimed rows. The table scan sees only assignments made before this attempt.
+  // Once a chunk exists its text is frozen, so a retry cannot add new inputs.
   const messageResult = await container.pool.query<{
     from_user: string | null;
     text: string | null;
     sent_at: Date;
   }>(
-    `SELECT from_user, text, sent_at
-     FROM message
-     WHERE chat_id = $1 AND is_bot = false
-       AND (assigned_run_id IS NULL OR assigned_run_id = $4)
-       AND sent_at >= $2 AND sent_at < $3
+    `WITH claimed AS (
+       UPDATE message SET assigned_run_id = $4
+       WHERE chat_id = $1 AND is_bot = false AND assigned_run_id IS NULL
+         AND sent_at >= $2 AND sent_at < $3
+         AND NOT EXISTS (SELECT 1 FROM run_chunk WHERE run_id = $4 AND chunk_index = 0)
+       RETURNING id, from_user, text, sent_at
+     )
+     SELECT from_user, text, sent_at
+     FROM (
+       SELECT id, from_user, text, sent_at FROM claimed
+       UNION ALL
+       SELECT id, from_user, text, sent_at FROM message
+       WHERE chat_id = $1 AND is_bot = false AND assigned_run_id = $4
+         AND sent_at >= $2 AND sent_at < $3
+     ) AS transcript
      ORDER BY sent_at, id`,
     [chatId, windowStart, windowEnd, runId],
-  );
-
-  await container.pool.query(
-    `UPDATE message SET assigned_run_id = $1
-     WHERE chat_id = $2 AND is_bot = false AND assigned_run_id IS NULL
-       AND sent_at >= $3 AND sent_at < $4`,
-    [runId, chatId, windowStart, windowEnd],
   );
 
   const messages: SummaryMessage[] = messageResult.rows.map((message) => ({

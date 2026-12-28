@@ -50,6 +50,11 @@ inline; the drainer claims runnable rows with `SELECT ... FOR UPDATE SKIP LOCKED
 a lease/visibility timeout, and retries failed runs with Postgres backoff until they are
 posted or dead-lettered.
 
+Each run claims messages and reads its transcript in one Postgres statement.
+Overlapping windows can share a time range, but each message belongs to one run.
+Retries retain prior assignments and can include late messages until the first
+delivery chunk is saved. After that, the saved text and its input count stay fixed.
+
 ## Environment
 
 Copy `.env.example` to `.env.local` and fill in real values.

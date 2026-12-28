@@ -351,7 +351,6 @@ describe("executeRun", () => {
         ],
         rowCount: 2,
       },
-      { rows: [], rowCount: 2 },
       { rows: [], rowCount: 1 },
       { rows: [{ chunk_text: "Summary for 2026-07-02T00:00:00.000Z\n\n- ship\n- verify" }], rowCount: 1 },
       { rows: [], rowCount: 1 },
@@ -376,7 +375,7 @@ describe("executeRun", () => {
 
     expect(sentTexts[0]).toContain("- ship");
     expect(sentTexts[0]).toContain("- verify");
-    expect(pool.calls).toHaveLength(9); // +1: best-effort summary_agent UPDATE, separate from run completion
+    expect(pool.calls).toHaveLength(8); // +1: best-effort summary_agent UPDATE, separate from run completion
   });
 
   it("still completes the run when summary_agent column is missing (deploy-before-migrate)", async () => {
@@ -405,7 +404,6 @@ describe("executeRun", () => {
         rowCount: 1,
       },
       { rows: [], rowCount: 1 },
-      { rows: [], rowCount: 1 },
       { rows: [{ chunk_text: "Summary\n\n- ship" }], rowCount: 1 },
       { rows: [], rowCount: 1 },
       { rows: [], rowCount: 1 }, // UPDATE run status='posted' (run completes here)
@@ -432,8 +430,8 @@ describe("executeRun", () => {
     // The Telegram message was delivered and the run reached the completion UPDATE
     // before the swallowed 42703 -- exactly one summary_agent write was attempted.
     expect(sentTexts[0]).toContain("- ship");
-    expect(pool.calls).toHaveLength(9);
-    expect(pool.calls[8].text).toContain("summary_agent");
+    expect(pool.calls).toHaveLength(8);
+    expect(pool.calls[7].text).toContain("summary_agent");
   });
 
   it("rethrows when execution blows up mid-run so the drainer can mark retry state", async () => {
@@ -451,7 +449,6 @@ describe("executeRun", () => {
       },
       { rows: [], rowCount: 1 },
       { rows: [], rowCount: 0 },
-      { rows: [], rowCount: 0 },
     ]);
 
     await expect(
@@ -468,7 +465,7 @@ describe("executeRun", () => {
         902,
       ),
     ).rejects.toThrow("summarizer unavailable");
-    expect(pool.calls).toHaveLength(4);
+    expect(pool.calls).toHaveLength(3);
   });
 
   it("includes messages already assigned to the same run when retrying after a failed attempt", async () => {
@@ -506,9 +503,6 @@ describe("executeRun", () => {
             rowCount: includesSameRunMessages ? 2 : 0,
           };
         }
-        if (text.includes("UPDATE message SET assigned_run_id")) {
-          return { rows: [], rowCount: 1 };
-        }
         if (text.includes("INSERT INTO run_chunk")) {
           insertedSummary = String(params?.[1]);
           return { rows: [], rowCount: 1 };
@@ -544,6 +538,8 @@ describe("executeRun", () => {
     );
 
     const messageSelect = calls.find((call) => call.text.includes("SELECT from_user, text, sent_at"));
+    expect(messageSelect?.text).toContain("UPDATE message SET assigned_run_id = $4");
+    expect(messageSelect?.text).toContain("RETURNING id, from_user, text, sent_at");
     expect(messageSelect?.text).toContain("assigned_run_id IS NULL");
     expect(messageSelect?.text).toContain("assigned_run_id = $4");
     expect(messageSelect?.params).toEqual([
@@ -570,7 +566,6 @@ describe("executeRun", () => {
         rowCount: 1,
       },
       { rows: [], rowCount: 1 },
-      { rows: [], rowCount: 0 },
       { rows: [], rowCount: 0 },
       { rows: [], rowCount: 1 },
       { rows: [], rowCount: 0 },
