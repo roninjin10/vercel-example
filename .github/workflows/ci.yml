@@ -51,4 +51,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: .smithers
+      - name: Load the app and workflow runtimes from their frozen installs
+        run: |
+          bun --no-install -e 'await import("smithers-orchestrator")'
+          (cd .smithers && bun --no-install -e 'await import("./components/CommandProbe.tsx")')
       - run: bunx tsc -p .smithers/tsconfig.json --noEmit

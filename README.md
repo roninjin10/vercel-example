@@ -87,7 +87,8 @@ Copy `.env.example` to `.env.local` and fill in real values.
 
 ## Local development
 
-1. Install dependencies with `bun install`.
+1. Install both dependency trees with `bun install --frozen-lockfile` and
+   `(cd .smithers && bun install --frozen-lockfile)`.
 2. Start Postgres with `docker compose up -d`. If port 5432 is busy, run
    `POSTGRES_PORT=5433 docker compose up -d` and update `DATABASE_URL` in
    `.env.local` to use port 5433.
@@ -153,8 +154,20 @@ rewrites above.
 - `bunx tsc -p .smithers/tsconfig.json --noEmit` — Smithers workflow typecheck.
 
 CI (`.github/workflows/ci.yml`) runs typecheck, build, and the full coverage-gated test
-suite against a Postgres 16 service, plus the Smithers workflow typecheck, on every PR
-and push to `main`.
+suite against a Postgres 16 service, plus the Smithers workflow typecheck and runtime
+imports, on every PR and push to `main`.
+
+After updating either lockfile, check that Bun can load both entry points without
+downloading missing packages. These imports run without starting a workflow.
+
+```sh
+bun --no-install -e 'await import("smithers-orchestrator")'
+(cd .smithers && bun --no-install -e 'await import("./components/CommandProbe.tsx")')
+```
+
+If an import fails on a missing Effect module, check that the installed `effect`
+version satisfies the peer dependency of `@effect/platform-node-shared` in that
+tree. TypeScript can accept the declarations even when Bun cannot load the code.
 
 ## Deploy
 
